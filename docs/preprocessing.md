@@ -192,9 +192,8 @@ d_i² = (X_f - x_i)² + (Y_f - y_i)² + h²
 ## 6. 复现
 
 ```bash
-# WSL, conda env testode
-cd "code of chen's model"
+# WSL, conda env testode，在项目根目录下执行
 python scripts/build_dataset.py
 ```
 
-依赖：numpy、pandas、scipy。原始 CSV 路径与输出路径写在脚本顶部。
+依赖：numpy、pandas、scipy（见 `requirements.txt`）。原始 CSV 路径与输出路径写在脚本顶部。

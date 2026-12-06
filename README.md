@@ -31,10 +31,10 @@
 
 ## 运行
 
-依赖：Python 3.12、numpy、pandas、scipy。
+依赖：Python 3.12、numpy、pandas、scipy（`pip install -r requirements.txt`）。
 
 ```bash
-cd "code of chen's model"
+# 在项目根目录下执行
 python scripts/build_dataset.py
 ```
 
