@@ -1,3 +1,11 @@
+# preprocess（numpy/scipy 亦为 common 所需）
 numpy>=2.5
 pandas>=3.1
 scipy>=1.18
+
+# benchmark / raw_ode（绘图）
+matplotlib
+
+# raw_ode（GPU 训练）
+torch
+torchdiffeq

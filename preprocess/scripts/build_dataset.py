@@ -1,6 +1,6 @@
 """构建预处理数据集：每次飞行生成一个 npz。
 
-用法（项目根目录下）：python scripts/build_dataset.py
+用法（项目根目录下）：python preprocess/scripts/build_dataset.py
 输出：data/processed/flight_XXX_{predator|control}.npz
 """
 from pathlib import Path
@@ -9,12 +9,13 @@ import sys
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+SUB = Path(__file__).resolve().parents[1]
+REPO = SUB.parent
+sys.path.insert(0, str(SUB / "src"))
 from preprocess import build_flight, qc_report, SCHEMA_VERSION  # noqa: E402
 
-CSV = ROOT / "data" / "raw" / "doi_10_5061_dryad_905qfttkc__v20220209" / "all_emp_data.csv"
-OUT_DIR = ROOT / "data" / "processed"
+CSV = REPO / "data" / "raw" / "doi_10_5061_dryad_905qfttkc__v20220209" / "all_emp_data.csv"
+OUT_DIR = REPO / "data" / "processed"
 
 
 def main():

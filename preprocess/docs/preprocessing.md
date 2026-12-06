@@ -1,6 +1,6 @@
 # 数据预处理说明（schema v1）
 
-本文档对应 `src/preprocess.py` 与 `scripts/build_dataset.py`，描述从 Dryad 原始
+本文档对应 `preprocess/src/preprocess.py` 与 `preprocess/scripts/build_dataset.py`，描述从 Dryad 原始
 CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 
 ## 1. 输入
@@ -179,7 +179,7 @@ d_i² = (X_f - x_i)² + (Y_f - y_i)² + h²
 - 缺失 16.4%（按单元汇总；逐飞行平均为 13.1%），`filled` 0.67%（逐飞行平均 0.4%）；
   缺失集中在少数飞行（最差 33 号约 54%）。
 - 掩码、缺失一致性、时间单调等不变式全部通过。
-- 逐飞行明细由 `scripts/build_dataset.py` 运行时打印（列：N、T、时长、缺失率、填充率、裁剪、速度分位、猎鹰帧数）。
+- 逐飞行明细由 `preprocess/scripts/build_dataset.py` 运行时打印（列：N、T、时长、缺失率、填充率、裁剪、速度分位、猎鹰帧数）。
 
 ## 5. 已知局限
 
@@ -193,7 +193,7 @@ d_i² = (X_f - x_i)² + (Y_f - y_i)² + h²
 
 ```bash
 # WSL, conda env testode，在项目根目录下执行
-python scripts/build_dataset.py
+python preprocess/scripts/build_dataset.py
 ```
 
 依赖：numpy、pandas、scipy（见 `requirements.txt`）。原始 CSV 路径与输出路径写在脚本顶部。

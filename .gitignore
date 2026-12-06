@@ -2,4 +2,6 @@ __pycache__/
 *.pyc
 data/raw/
 data/processed/
+benchmark/results/
+raw_ode/results/
 toy/
