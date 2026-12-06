@@ -49,6 +49,8 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 - 两者皆 False 的单元即 NaN：不可用。
 - 用途：损失里用哪套帧作监督目标属于下游设计（只用 `valid`，或 `valid|filled`
   并对 filled 降权）；数据侧只如实标注。
+- 仓库统一约定（`common/flights.py`）：`observed = valid & ~filled`，
+  `init/anchor = observed & ~holdout`；各方法文档必须显式声明训练/评测用的是哪套掩码。
 
 **猎鹰**（逐帧序列，不是矩阵；对照飞行全部为 False / NaN）
 
