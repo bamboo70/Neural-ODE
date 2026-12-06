@@ -46,11 +46,9 @@ def load_ckpt(path, cfg, device):
 def _write_csv(path, header, rows):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    new = not path.exists()
-    with open(path, "a", newline="") as f:
+    with open(path, "w", newline="") as f:
         w = csv.writer(f)
-        if new:
-            w.writerow(header)
+        w.writerow(header)
         w.writerows(rows)
 
 

@@ -44,9 +44,10 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu") \
         if args.device == "auto" else torch.device(args.device)
     out = args.out or run
+    use_falcon = not args.no_falcon
+    suffix = args.suffix or ("" if use_falcon else "_nofalcon")
     print(f"ckpt={ckpt} device={device} out={out}", flush=True)
-    run_eval(cfg, ckpt, out, device, use_falcon=not args.no_falcon,
-             suffix=args.suffix)
+    run_eval(cfg, ckpt, out, device, use_falcon=use_falcon, suffix=suffix)
 
 
 if __name__ == "__main__":
