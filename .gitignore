@@ -4,4 +4,6 @@ data/raw/
 data/processed/
 benchmark/results/
 raw_ode/results/
+kernel_ode/results/*
+!kernel_ode/results/.gitkeep
 toy/
