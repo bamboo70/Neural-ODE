@@ -1,5 +1,6 @@
 """飞行级数据：缺失掩码、加速度目标、窗口/帧 batch 构造（numpy only）。"""
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from scipy.signal import savgol_filter
@@ -123,6 +124,21 @@ def load_flight_data(fid, cfg):
     )
 
 
+def load_centroid(fid, cfg):
+    """预处理的群体质心轨迹（preprocess/scripts/build_centroid.py 产物）。"""
+    base = Path(cfg.data.data_dir or DEFAULT_DATA) / "centroid"
+    hits = sorted(base.glob(f"flight_{int(fid):03d}_*.npz"))
+    if not hits:
+        raise FileNotFoundError(f"no centroid npz for flight {fid} under {base}")
+    z = np.load(hits[0])
+    keys = ["times", "dt", "x", "y", "x_filled", "y_filled", "vx", "vy",
+            "valid", "filled", "n_obs", "f_obs"]
+    out = {k: np.asarray(z[k]) for k in keys}
+    out["min_obs_frac"] = float(z["min_obs_frac"])
+    out["path"] = str(hits[0])
+    return out
+
+
 def velocity_at(fd, k, j, reach=3):
     """优先用预处理速度；NaN 时用邻近观测差分，再退化为 0。"""
     v = fd.vel[k, j]
@@ -181,12 +197,18 @@ def frame_batch(samples, cfg):
             "falcon_vel": fvel, "falcon_valid": fvalid}
 
 
-def window_batch(samples, length, cfg, init_key="train_mask", loss_key="train_mask"):
-    """samples: [(fd, start), ...]；输出定长窗口 batch（numpy）。"""
+def window_batch(samples, length, cfg, init_key="train_mask", loss_key="train_mask",
+                 inject_starts=None):
+    """samples: [(fd, start), ...]；输出定长窗口 batch（numpy）。
+
+    inject_starts: 可选，逐样本的额外注入帧偏移（用于阶段 2 multiple shooting）。
+    """
     max_n = max(fd.n_birds for fd, _ in samples)
     B = len(samples)
     pos = np.zeros((B, length, max_n, 2), dtype=np.float32)
+    vel = np.zeros_like(pos)
     mask = np.zeros((B, length, max_n), dtype=bool)
+    vel_mask = np.zeros((B, length, max_n), dtype=bool)
     init_pos = np.zeros((B, max_n, 2), dtype=np.float32)
     init_vel = np.zeros_like(init_pos)
     init_active = np.zeros((B, max_n), dtype=bool)
@@ -201,11 +223,14 @@ def window_batch(samples, length, cfg, init_key="train_mask", loss_key="train_ma
         n = fd.n_birds
         frames = slice(s, s + length)
         raw = fd.pos[frames, :n]
+        rawvel = fd.vel[frames, :n]
         pos[b, :, :n] = np.nan_to_num(raw, nan=0.0)
+        vel[b, :, :n] = np.nan_to_num(rawvel, nan=0.0)
         init = getattr(fd, init_key)[s, :n]
         loss = getattr(fd, loss_key)[frames, :n]
         ok = np.isfinite(raw).all(-1)
         mask[b, :, :n] = loss & ok
+        vel_mask[b, :, :n] = loss & np.isfinite(rawvel).all(-1)
         init_active[b, :n] = init & np.isfinite(fd.pos[s, :n]).all(-1)
 
         for j in range(n):
@@ -217,6 +242,17 @@ def window_batch(samples, length, cfg, init_key="train_mask", loss_key="train_ma
             inj_pos[b, k0, j] = np.nan_to_num(fd.pos[s + k0, j], nan=0.0)
             inj_vel[b, k0, j] = velocity_at(fd, s + k0, j)
 
+        if inject_starts is not None and inject_starts[b] is not None:
+            for off in inject_starts[b]:
+                k0 = int(off)
+                if k0 < 0 or k0 >= length:
+                    continue
+                obs = getattr(fd, init_key)[s + k0, :n] & np.isfinite(raw[k0]).all(-1)
+                for j in np.flatnonzero(obs):
+                    inj_mask[b, k0, j] = True
+                    inj_pos[b, k0, j] = np.nan_to_num(fd.pos[s + k0, j], nan=0.0)
+                    inj_vel[b, k0, j] = velocity_at(fd, s + k0, int(j))
+
         init_pos[b, :n] = np.nan_to_num(fd.pos[s, :n], nan=0.0)
         for j in range(n):
             if init_active[b, j]:
@@ -226,7 +262,8 @@ def window_batch(samples, length, cfg, init_key="train_mask", loss_key="train_ma
         fvel[b] = fd.falcon_vel[frames]
         fvalid[b] = fd.falcon_valid[frames]
 
-    return {"pos": pos, "mask": mask, "init_pos": init_pos, "init_vel": init_vel,
+    return {"pos": pos, "vel": vel, "mask": mask, "vel_mask": vel_mask,
+            "init_pos": init_pos, "init_vel": init_vel,
             "init_active": init_active, "inj_mask": inj_mask, "inj_pos": inj_pos,
             "inj_vel": inj_vel, "falcon_pos": fpos, "falcon_vel": fvel,
             "falcon_valid": fvalid,

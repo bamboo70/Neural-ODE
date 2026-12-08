@@ -49,10 +49,10 @@ def rk4_step(model, state, dt, fpos, fvel, fvalid, use_falcon):
 
 
 def rollout_window(model, batch, use_falcon=True):
-    """从 batch 第 0 帧积分到末尾；返回逐帧位置、active 与最终状态。"""
+    """从 batch 第 0 帧积分到末尾；返回逐帧位置、速度、active 与最终状态。"""
     state = init_state(batch)
     L = batch["pos"].shape[1]
-    pos_seq, active_seq = [], []
+    pos_seq, vel_seq, active_seq = [], [], []
     for k in range(L):
         if k > 0:
             dt = batch["dt"][:, None, None]
@@ -62,13 +62,15 @@ def rollout_window(model, batch, use_falcon=True):
                              batch["falcon_valid"][:, k - 1], use_falcon)
         inject_frame(state, batch, k)
         pos_seq.append(state.pos)
+        vel_seq.append(state.vel)
         active_seq.append(state.active)
-    return torch.stack(pos_seq, 1), torch.stack(active_seq, 1), state
+    return torch.stack(pos_seq, 1), torch.stack(vel_seq, 1), \
+        torch.stack(active_seq, 1), state
 
 
 def rollout_chunk(model, state, batch, k0, k1, use_falcon=True):
-    """从已有状态在 [k0,k1) 上积分；返回位置序列与新状态（k0 处不注入）。"""
-    pos_seq = []
+    """从已有状态在 [k0,k1) 上积分；返回位置/速度/active 序列与新状态。"""
+    pos_seq, vel_seq, active_seq = [], [], []
     for k in range(k0, k1):
         if k > k0:
             dt = batch["dt"][:, None, None]
@@ -78,4 +80,7 @@ def rollout_chunk(model, state, batch, k0, k1, use_falcon=True):
                              batch["falcon_valid"][:, k - 1], use_falcon)
         inject_frame(state, batch, k)
         pos_seq.append(state.pos)
-    return torch.stack(pos_seq, 1), state
+        vel_seq.append(state.vel)
+        active_seq.append(state.active)
+    return torch.stack(pos_seq, 1), torch.stack(vel_seq, 1), \
+        torch.stack(active_seq, 1), state

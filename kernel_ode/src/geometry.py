@@ -4,7 +4,7 @@ import torch
 EPS = 1e-8
 
 
-def conspecific_pairs(pos, vel, active, R):
+def conspecific_pairs(pos, vel, active, R, p=2.0):
     """pos/vel: (B,N,2), active: (B,N)。返回 i 相对 j 的几何量。"""
     B, N, _ = pos.shape
     delta = pos[:, :, None, :] - pos[:, None, :, :]       # i - j
@@ -17,7 +17,7 @@ def conspecific_pairs(pos, vel, active, R):
     mask = pair & (d < R)
 
     rel = (d / R).clamp(max=1.0 - 1e-4)
-    w = (1.0 - rel * rel) ** 2 * mask.float()
+    w = (1.0 - rel * rel).clamp_min(EPS) ** p * mask.float()
 
     u = vel[:, :, None, :] - vel[:, None, :, :]            # v_i - v_j
     u_par = (u * unit).sum(-1)

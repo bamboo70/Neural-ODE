@@ -19,7 +19,7 @@ def rollout_flight(model, fd, cfg, use_falcon=True):
     b = full_batch(fd, cfg)
     t = to_tensors(b, next(model.parameters()).device, WINDOW_KEYS)
     with torch.no_grad():
-        pred, active, _ = rollout_window(model, t, use_falcon=use_falcon)
+        pred, _, active, _ = rollout_window(model, t, use_falcon=use_falcon)
     pred = pred.cpu().numpy()
     active = active.cpu().numpy()
     start = int(b["start"])

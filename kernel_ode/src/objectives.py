@@ -1,15 +1,17 @@
-"""训练目标：加速度回归、masked 位置 L1、截断 BPTT。"""
+"""训练目标：加速度回归、鸟→飞行等权位置/速度损失、截断 BPTT。"""
 import numpy as np
 import torch
 
 from geometry import conspecific_pairs, falcon_pairs
-from rollout import init_state, inject_frame, rollout_window, rollout_chunk, rk4_step
+from rollout import init_state, rollout_window, rollout_chunk, rk4_step
 
-WINDOW_KEYS = ("pos", "mask", "init_pos", "init_vel", "init_active",
-               "inj_mask", "inj_pos", "inj_vel", "falcon_pos", "falcon_vel",
-               "falcon_valid", "dt")
+WINDOW_KEYS = ("pos", "vel", "mask", "vel_mask", "init_pos", "init_vel",
+               "init_active", "inj_mask", "inj_pos", "inj_vel",
+               "falcon_pos", "falcon_vel", "falcon_valid", "dt")
 FRAME_KEYS = ("pos", "vel", "active", "accel", "accel_mask",
               "falcon_pos", "falcon_vel", "falcon_valid")
+
+EPS = 1e-8
 
 
 def to_tensors(batch, device, keys):
@@ -22,19 +24,48 @@ def to_tensors(batch, device, keys):
 
 def masked_l1(pred, target, mask):
     m = mask.unsqueeze(-1).float()
-    return ((pred - target).abs() * m).sum() / (m.sum() * 2 + 1e-8)
+    return ((pred - target).abs() * m).sum() / (m.sum() * 2 + EPS)
 
 
-def window_loss(model, batch, use_falcon=True):
-    pred, active, _ = rollout_window(model, batch, use_falcon=use_falcon)
-    mask = batch["mask"] & active
-    return masked_l1(pred, batch["pos"], mask)
+def cell_weights(valid):
+    """(B,L,N) bool -> 每窗口权重和=1，且每个鸟的总权重相等。"""
+    cell = valid.float()
+    per_bird = cell.sum(1)                                  # (B,N)
+    n_birds = (per_bird > 0).sum(1)                         # (B,)
+    denom = per_bird.clamp_min(1).unsqueeze(1) * n_birds.clamp_min(1)[:, None, None]
+    return cell / denom
 
 
-def window_loss_truncated(model, batch, chunk, use_falcon=True):
-    """按 chunk 帧分段反传；返回累计 loss（float）。状态在块间 detach。"""
+def _axis_l1(pred, target):
+    return (pred - target).abs().mean(-1)                   # (B,L,N)
+
+
+def window_terms(model, batch, use_falcon=True):
+    """整段 rollout；返回 (位置项, 速度项)，均已按 R、U 无量纲化。"""
+    pred, vpred, active, _ = rollout_window(model, batch, use_falcon=use_falcon)
+    valid = batch["mask"] & active & ~batch["inj_mask"]
+    vvalid = valid & batch["vel_mask"]
+    wp = cell_weights(valid)
+    wv = cell_weights(vvalid)
+    pos = (_axis_l1(pred, batch["pos"]) * wp).sum((1, 2)).mean()
+    vel = (_axis_l1(vpred, batch["vel"]) * wv).sum((1, 2)).mean()
+    return pos / model.cfg.R, vel / model.cfg.U
+
+
+def window_loss(model, batch, lam, use_falcon=True):
+    pos, vel = window_terms(model, batch, use_falcon=use_falcon)
+    return pos + lam * vel
+
+
+def window_loss_truncated(model, batch, chunk, lam, use_falcon=True,
+                          do_backward=True):
+    """按 chunk 帧分段反传；返回整段加权 loss（不再按块数除）。"""
     L = batch["pos"].shape[1]
-    n_chunks = max(1, (L + chunk - 1) // chunk)
+    B = batch["pos"].shape[0]
+    valid = batch["mask"] & ~batch["inj_mask"]
+    vvalid = valid & batch["vel_mask"]
+    wp = cell_weights(valid)
+    wv = cell_weights(vvalid)
     state = init_state(batch)
     total = 0.0
     for k0 in range(0, L, chunk):
@@ -45,12 +76,16 @@ def window_loss_truncated(model, batch, chunk, use_falcon=True):
                              batch["falcon_pos"][:, k0 - 1],
                              batch["falcon_vel"][:, k0 - 1],
                              batch["falcon_valid"][:, k0 - 1], use_falcon)
-        pred, state = rollout_chunk(model, state, batch, k0, k1, use_falcon)
-        mask = batch["mask"][:, k0:k1]
-        if bool(mask.any()):
-            loss = masked_l1(pred, batch["pos"][:, k0:k1], mask) / n_chunks
+        pred, vpred, active, state = rollout_chunk(model, state, batch, k0, k1,
+                                                   use_falcon)
+        gate = active & ~batch["inj_mask"][:, k0:k1]
+        err_p = _axis_l1(pred, batch["pos"][:, k0:k1]) * gate
+        err_v = _axis_l1(vpred, batch["vel"][:, k0:k1]) * gate
+        loss = ((err_p * wp[:, k0:k1]).sum((1, 2)) / model.cfg.R
+                + lam * (err_v * wv[:, k0:k1]).sum((1, 2)) / model.cfg.U).sum() / B
+        if do_backward:
             loss.backward()
-            total += float(loss.item())
+        total += float(loss.detach())
         state = state.detach()
     return total
 

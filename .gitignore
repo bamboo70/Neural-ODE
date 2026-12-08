@@ -6,4 +6,6 @@ benchmark/results/
 raw_ode/results/
 kernel_ode/results/*
 !kernel_ode/results/.gitkeep
+hetero_kernel/results/*
+!hetero_kernel/results/.gitkeep
 toy/

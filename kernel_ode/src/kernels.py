@@ -1,6 +1,9 @@
 """同类交互核 f 与天敌核 f'。"""
+import math
+
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from geometry import conspecific_pairs, falcon_pairs, local_to_global, weighted_mean
 
@@ -31,14 +34,35 @@ class KernelModel(nn.Module):
         self.cfg = cfg
         self.f = _mlp(3, cfg.width, cfg.depth)
         self.fp = _mlp(3, cfg.width, cfg.depth, zero_out=cfg.zero_init_falcon)
+        p0 = max(float(cfg.w_p_init), 1e-3)
+        self.log_p = nn.Parameter(torch.tensor(math.log(math.expm1(p0))))
+        self.gain = nn.Sequential(
+            nn.Linear(2, cfg.gain_hidden), nn.SiLU(), nn.Linear(cfg.gain_hidden, 1))
+        nn.init.zeros_(self.gain[-1].weight)
+        nn.init.zeros_(self.gain[-1].bias)
+
+    def w_power(self):
+        return F.softplus(self.log_p)
+
+    def _gain(self, g, vel):
+        m = g["mask"].float()
+        n = m.sum(-1)                                       # (B,N)
+        speed = torch.linalg.norm(vel, dim=-1, keepdim=True).clamp_min(1e-8)
+        uv = vel / speed
+        s = torch.einsum("bij,bjd->bid", m, uv)
+        pol = torch.linalg.norm(s, dim=-1) / n.clamp_min(1.0)
+        feat = torch.stack([n / 10.0, pol], dim=-1)
+        return torch.exp(torch.clamp(self.gain(feat), -4.0, 4.0))
 
     def conspecific_accel(self, pos, vel, active):
         c = self.cfg
-        g = conspecific_pairs(pos, vel, active, c.R)
+        g = conspecific_pairs(pos, vel, active, c.R, p=self.w_power())
         feat = torch.stack([g["d"] / c.R, g["u_par"] / c.U,
                             g["u_perp"] / c.U], dim=-1)
         raw = local_to_global(g["unit"], self.f(feat) * c.accel_scale)
         acc = weighted_mean(raw, g["w"], g["w_sum"])
+        if c.use_gain:
+            acc = acc * self._gain(g, vel)
         return torch.where(g["has"].unsqueeze(-1), acc, torch.zeros_like(acc))
 
     def falcon_accel(self, pos, vel, active, fpos, fvel, fvalid):
@@ -61,6 +85,16 @@ class KernelModel(nn.Module):
 def freeze_f(model):
     for p in model.f.parameters():
         p.requires_grad_(False)
+    model.log_p.requires_grad_(False)
+    for p in model.gain.parameters():
+        p.requires_grad_(False)
+
+
+def freeze_non_f(model):
+    for p in model.parameters():
+        p.requires_grad_(False)
+    for p in model.f.parameters():
+        p.requires_grad_(True)
 
 
 def unfreeze_all(model):

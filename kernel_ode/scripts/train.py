@@ -25,15 +25,19 @@ def main():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--width", type=int, default=None)
+    ap.add_argument("--depth", type=int, default=None)
     ap.add_argument("--window", type=int, default=None)
-    ap.add_argument("--batch", type=int, default=None)
     ap.add_argument("--stage0a-steps", type=int, default=None)
     ap.add_argument("--stage0b-steps", type=int, default=None)
     ap.add_argument("--stage1-steps", type=int, default=None)
     ap.add_argument("--stage2-steps", type=int, default=None)
     ap.add_argument("--stage2-window", type=int, default=None)
     ap.add_argument("--stage2-batch", type=int, default=None)
-    ap.add_argument("--val-windows", type=int, default=None)
+    ap.add_argument("--stage2-chunk", type=int, default=None)
+    ap.add_argument("--stage2-long-frac", type=float, default=None)
+    ap.add_argument("--val-per-flight", type=int, default=None)
+    ap.add_argument("--eval-every", type=int, default=None)
+    ap.add_argument("--patience", type=int, default=None)
     ap.add_argument("--no-falcon", action="store_true")
     args = ap.parse_args()
 
@@ -46,10 +50,10 @@ def main():
         cfg.data.data_dir = args.data_dir
     if args.width:
         cfg.model.width = args.width
+    if args.depth:
+        cfg.model.depth = args.depth
     if args.window:
         cfg.train.window = args.window
-    if args.batch:
-        cfg.train.batch = args.batch
     if args.stage0a_steps is not None:
         cfg.train.stage0a_steps = args.stage0a_steps
     if args.stage0b_steps is not None:
@@ -62,8 +66,16 @@ def main():
         cfg.train.stage2_window = args.stage2_window
     if args.stage2_batch:
         cfg.train.stage2_batch = args.stage2_batch
-    if args.val_windows:
-        cfg.train.val_windows = args.val_windows
+    if args.stage2_chunk:
+        cfg.train.stage2_chunk = args.stage2_chunk
+    if args.stage2_long_frac is not None:
+        cfg.train.stage2_long_frac = args.stage2_long_frac
+    if args.val_per_flight:
+        cfg.train.val_per_flight = args.val_per_flight
+    if args.eval_every:
+        cfg.train.eval_every = args.eval_every
+    if args.patience:
+        cfg.train.patience = args.patience
     if args.no_falcon:
         cfg.model.use_falcon = False
 

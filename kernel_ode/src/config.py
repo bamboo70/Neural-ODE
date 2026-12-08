@@ -26,8 +26,11 @@ class DataConfig:
 class ModelConfig:
     R: float = 4.0                     # 同类邻域半径 (m)
     U: float = 19.75                   # 全局速度尺度 (m/s)
-    width: int = 32
-    depth: int = 2
+    width: int = 64
+    depth: int = 3
+    w_p_init: float = 2.0              # 权重指数 (1-(d/R)^2)^p 的初值
+    use_gain: bool = False             # 是否启用密度/极化乘法增益
+    gain_hidden: int = 16              # 密度/极化增益 MLP 隐层宽
     falcon_R: float = 100.0            # 天敌核支撑半径 (m)
     falcon_sigma: float = 30.0         # 天敌权重尺度 (m)
     use_falcon: bool = True
@@ -48,7 +51,6 @@ class TrainConfig:
     stage0b_batch: int = 2048
     accel_window: int = 7              # 加速度平滑窗（奇数）
     window: int = 20                   # 阶段 1 窗长（帧）
-    batch: int = 32                    # 阶段 1 每步窗口数
     min_start_active: int = 2
     min_window_obs: int = 5
     stage1_steps: int = 2000
@@ -58,12 +60,13 @@ class TrainConfig:
     patience: int = 200
     save_every: int = 200
     grad_clip: float = 5.0
-    val_windows: int = 32
+    val_per_flight: int = 8            # 验证：每个 val 飞行固定窗口数
     stage2_window: int = 100
-    stage2_batch: int = 8
+    stage2_batch: int = 8              # 阶段 2 每步飞行数（每飞行 1 窗）
+    stage2_long_frac: float = 0.25     # 阶段 2 整段窗口占比，其余 multiple shooting
     stage2_steps: int = 800
     stage2_lr: float = 3e-4
-    stage2_chunk: int = 20             # 截断 BPTT 块长（帧）
+    stage2_chunk: int = 20             # 截断 BPTT / 重锚块长（帧）
     seed: int = 0
 
 
