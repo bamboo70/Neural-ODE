@@ -1,9 +1,10 @@
 """构建预处理数据集：每次飞行生成一个 npz。
 
-用法（项目根目录下）：python preprocess/scripts/build_dataset.py
+用法（项目根目录下）：python preprocess/scripts/build_dataset.py [--out DIR]
 输出：data/processed/flight_XXX_{predator|control}.npz
 """
 from pathlib import Path
+import argparse
 import sys
 
 import numpy as np
@@ -19,7 +20,10 @@ OUT_DIR = REPO / "data" / "processed"
 
 
 def main():
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(OUT_DIR))
+    out_dir = Path(ap.parse_args().out)
+    out_dir.mkdir(parents=True, exist_ok=True)
     df = pd.read_csv(CSV)
     n_dup = int(df.duplicated(["study.flight", "time", "pigeon"]).sum())
     df = df.drop_duplicates(["study.flight", "time", "pigeon"])
@@ -29,7 +33,7 @@ def main():
         out = build_flight(x)
         rows.append(qc_report(out))
         tag = "predator" if out["condition"] == "p" else "control"
-        np.savez_compressed(OUT_DIR / f"flight_{out['flight']:03d}_{tag}.npz", **out)
+        np.savez_compressed(out_dir / f"flight_{out['flight']:03d}_{tag}.npz", **out)
 
     rep = pd.DataFrame(rows)
     print(rep.to_string(index=False))
@@ -38,7 +42,7 @@ def main():
         f"  total_birds={rep.N.sum()}  mean_missing={rep.missing_pct.mean():.1f}%"
         f"  mean_filled={rep.filled_pct.mean():.1f}%  mean_trim={rep.trim_s.mean():.1f}s"
     )
-    print(f"written to {OUT_DIR}")
+    print(f"written to {out_dir}")
 
 
 if __name__ == "__main__":

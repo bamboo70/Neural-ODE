@@ -35,7 +35,10 @@ class FlightView:
     falcon_y: np.ndarray      # (T,)
     falcon_vx: np.ndarray     # (T,)
     falcon_vy: np.ndarray     # (T,)
-    falcon_h: np.ndarray      # (T,)
+    falcon_h: np.ndarray      # (T,) 竖直距离 (m)
+    falcon_vh: np.ndarray     # (T,) 竖直距离变化率 (m/s)
+    pred_dist: np.ndarray     # (T,N) 逐鸽三维距离 (m)
+    pred_rate: np.ndarray     # (T,N) 距离变化率 (m/s)，正=远离
     dt: float
 
     @property
@@ -97,6 +100,9 @@ def load_flight_view(fid, data_dir=DEFAULT_DATA, holdout_frac=0.1, seed=0):
         falcon_vx=np.asarray(z["falcon_VX"], dtype=float),
         falcon_vy=np.asarray(z["falcon_VY"], dtype=float),
         falcon_h=np.asarray(z["falcon_h"], dtype=float),
+        falcon_vh=np.asarray(z["falcon_Vh"], dtype=float),
+        pred_dist=np.asarray(z["pred_dist"], dtype=float),
+        pred_rate=np.asarray(z["pred_rate"], dtype=float),
         dt=float(z["dt"]),
     )
 

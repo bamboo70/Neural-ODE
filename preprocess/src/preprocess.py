@@ -22,7 +22,7 @@ MAXFILL = 5                 # 允许插值的内部缺口上限 (帧)，即 1 s
 TAKEOFF_SPEED = 10.0        # 起飞判定阈值 (m/s)
 TAKEOFF_HOLD = 5            # 阈值需保持的帧数，即 1 s
 FALCON_MIN_BIRDS = 3        # 二维重建至少需要的个体数
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 M_PER_DEG_LAT = 110540.0
 M_PER_DEG_LON = 111320.0
 
@@ -82,8 +82,9 @@ def sg_velocity(P, dt=DT, window=SG_WINDOW, order=SG_ORDER):
 
 
 def falcon_2d(X, Y, dist2pred):
-    """逐时刻解 d² = (Xf-x)² + (Yf-y)² + h²，重建猎鹰平面位置。
+    """逐时刻解 d² = (Xf-x)² + (Yf-y)² + h²，重建猎鹰平面位置与竖直距离。
 
+    最小二乘的常数项为 Xf² + Yf² + h²，故 h = sqrt(c - Xf² - Yf²)（截断到 0）。
     返回 (FX, FY, h)，不可解的时刻为 NaN。
     """
     T = X.shape[0]
@@ -95,7 +96,8 @@ def falcon_2d(X, Y, dist2pred):
         A = np.c_[-2.0 * X[i, ok], -2.0 * Y[i, ok], np.ones(ok.sum())]
         b = dist2pred[i, ok] ** 2 - X[i, ok] ** 2 - Y[i, ok] ** 2
         sol, *_ = np.linalg.lstsq(A, b, rcond=None)
-        FX[i], FY[i], H[i] = sol[0], sol[1], np.sqrt(max(sol[2], 0.0))
+        FX[i], FY[i] = sol[0], sol[1]
+        H[i] = np.sqrt(max(sol[2] - sol[0] ** 2 - sol[1] ** 2, 0.0))
     return FX, FY, H
 
 
@@ -147,6 +149,8 @@ def build_flight(x: pd.DataFrame) -> dict:
     falcon_valid = np.isfinite(FX)
     FVX = sg_velocity(FX[:, None])[:, 0]
     FVY = sg_velocity(FY[:, None])[:, 0]
+    FVH = sg_velocity(FH[:, None])[:, 0]
+    PR = sg_velocity(d2p)
 
     trim = takeoff_index(spd)
     sl = slice(trim, None)
@@ -165,7 +169,8 @@ def build_flight(x: pd.DataFrame) -> dict:
         falcon_valid=falcon_valid[sl],
         falcon_X=FX[sl], falcon_Y=FY[sl],
         falcon_VX=FVX[sl], falcon_VY=FVY[sl],
-        falcon_h=FH[sl],
+        falcon_h=FH[sl], falcon_Vh=FVH[sl],
+        pred_dist=d2p[sl], pred_rate=PR[sl],
         trim_frame=int(trim),
         origin_lon=float(lon0),
         origin_lat=float(lat0),
@@ -185,6 +190,11 @@ def qc_report(out: dict) -> dict:
 
     spd = np.hypot(out["VX"], out["VY"])
     spd = spd[np.isfinite(spd)]
+    pd_ = out["pred_dist"]
+    pr_ = out["pred_rate"]
+    fh = out["falcon_h"]
+    if out["condition"] == "c" and (np.isfinite(pd_).any() or np.isfinite(fh).any()):
+        raise AssertionError("对照飞行不应含天敌距离")
     return dict(
         flight=out["flight"],
         condition=out["condition"],
@@ -197,4 +207,8 @@ def qc_report(out: dict) -> dict:
         speed_p01=round(float(np.percentile(spd, 1)), 1) if spd.size else np.nan,
         speed_p99=round(float(np.percentile(spd, 99)), 1) if spd.size else np.nan,
         falcon_frames=int(out["falcon_valid"].sum()),
+        pred_cov_pct=round(100.0 * np.isfinite(pd_).mean(), 1),
+        pred_rate_cov_pct=round(100.0 * np.isfinite(pr_).mean(), 1),
+        falcon_h_med=round(float(np.nanmedian(fh)), 1) if np.isfinite(fh).any() else np.nan,
+        falcon_h_max=round(float(np.nanmax(fh)), 1) if np.isfinite(fh).any() else np.nan,
     )
