@@ -1,7 +1,7 @@
 # 鸽子群逃逸的个体认知建模（课程项目）
 
 基于 Neural ODE 的个体决策模型：感知 → 策略表 → 衰减世界模型 → 两层决策 φ/ψ。
-当前阶段：数据预处理与逐轨迹基准已结案（raw_ode 留作阴性对照）；交互核保底模型（kernel_ode）开发中。
+当前阶段：数据预处理与逐轨迹基准已结案（raw_ode 留作阴性对照）；交互核保底模型（kernel_ode）重写中，旧版归档为 kernel_ode_old（分支 `kernel_ode_v1`）。
 
 ## 目录
 
@@ -29,7 +29,8 @@
 │   ├── docs/raw_ode.md        # 设计协议（规划）
 │   ├── docs/stage1_results.md # 实际执行、结果与结论
 │   └── results/               # checkpoint、指标、图与 rollout（不随仓库）
-├── kernel_ode/                # 共享交互核 + 天敌核保底模型
+├── kernel_ode/                # 交互核模型（重写中，当前为空骨架）
+├── kernel_ode_old/            # 旧版交互核模型（归档，不再维护；历史在分支 kernel_ode_v1）
 │   ├── src/                   # 数据/几何/核/rollout/训练/评测/可视化
 │   ├── scripts/               # train / eval / plot
 │   ├── docs/kernel_ode.md     # 协议、阶段与产物
@@ -69,10 +70,10 @@ python raw_ode/scripts/eval_tracks.py --width 128
 python raw_ode/scripts/plot_stage1.py
 python raw_ode/scripts/plot_rollout.py 11 21 43 46 --all-pigeons
 
-# 共享交互核保底模型（需 torch/scipy；三阶段训练 + 严格 rollout 评测）
-python kernel_ode/scripts/train.py --stage all --tag base
-python kernel_ode/scripts/eval.py --run kernel_ode/results/run_base
-python kernel_ode/scripts/plot.py --run kernel_ode/results/run_base
+# 交互核保底模型（旧版归档；新 kernel_ode 尚未实现）
+python kernel_ode_old/scripts/train.py --stage all --tag base
+python kernel_ode_old/scripts/eval.py --run kernel_ode_old/results/run_base
+python kernel_ode_old/scripts/plot.py --run kernel_ode_old/results/run_base
 ```
 
 输出 `data/processed/flight_XXX_{predator|control}.npz` 与逐飞行质检表。

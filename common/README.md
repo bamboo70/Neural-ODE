@@ -1,6 +1,6 @@
 # common：跨子项目共享口径
 
-benchmark / raw_ode / kernel_ode 共用的数据读取、留出划分与评测指标。
+各模型子项目（benchmark / raw_ode / kernel_ode / kernel_ode_old）共用的数据读取、留出划分与评测指标。
 只依赖 numpy（不引入 torch），保证各基线的评测帧完全一致、结果可比。
 
 ## 结构
@@ -25,7 +25,7 @@ common/
 - `load_flight_view(fid)` → `FlightView`：整群位置/速度 `(T, N)`、`observed`、
   `holdout` 与猎鹰观测 `falcon_*`；提供 `train_mask()` / `eval_mask()`。
 - `flight_split()`：固定的飞行级划分——test `(11, 21, 43, 46)`、
-  val `(9, 22, 32, 38)`、排除 `33`，其余为 train（kernel_ode 使用）。
+  val `(9, 22, 32, 38)`、排除 `33`，其余为 train（kernel_ode / kernel_ode_old 使用）。
 - `split_conditions()`：各划分的飞行数、个体数与捕食/对照构成，供日志。
 
 ## metrics.py
