@@ -238,8 +238,8 @@ class FlockModel(nn.Module):
         w = torch.exp(-(d / sigma) ** 2) * pair.float()
         um = w * u_par.abs()
         D = um.sum(-1)
-        dsc = (d / sigma) * torch.stack([torch.cos(theta), torch.sin(theta)],
-                                        dim=-1)
+        dsc = (d / sigma).unsqueeze(-1) \
+            * torch.stack([torch.cos(theta), torch.sin(theta)], dim=-1)
         ums = D.clamp_min(EPS)
         xbar = (um.unsqueeze(-1) * dsc).sum(-2) / ums.unsqueeze(-1)
         xbar = xbar * (D > 0).unsqueeze(-1).float()
