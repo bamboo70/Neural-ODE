@@ -8,7 +8,9 @@
   att   = r̂                     （与速度差无关的吸引/排斥）
   par   = (Δv·r̂) r̂             （连线方向速度差响应）
   perp  = (Δv·t̂) t̂             （横向速度差响应 = 对齐）
-自项 = 8 个速度高斯鼓包 × v_i（沿速度方向），加 2 维截距（不罚）。
+自项 = 8 个速度高斯鼓包 × v_i（沿速度方向），加截距（不罚）。
+法方程组装：把 (M,C,2) 特征转置重塑为 (2M,C)（两个分量并进行），
+G = Xrᵀ Xr、h = Xrᵀ Yr，均为标量系数口径（不分 x/y）。
 w(d) 两种参数化：
   (1) 自由直方图（14 桶 × 3 块 = 42 列）：岭回归 + 航班级 bootstrap 给出每桶 SE；
   (2) 参数形式 w(d;σ) ∈ {gauss, exp, cauchy}：σ 网格上线性解（给定 σ 即线性），
@@ -89,6 +91,14 @@ def _speed_bumps(speed):
     return np.exp(-0.5 * z * z) * (speed[:, None] <= V_MAX)
 
 
+def _accum(X, Y, G, h):
+    """X (M,C,2), Y (M,2) → G += Σ_ic X⊗X, h += Σ_ic X·Y（分量并行）。"""
+    Xr = X.transpose(0, 2, 1).reshape(-1, X.shape[1])   # (2M, C)
+    Yr = Y.reshape(-1)                                  # (2M,)
+    G += Xr.T @ Xr
+    h += Xr.T @ Yr
+
+
 def collect_flight(fd, cfg, pool):
     """单航班统计（法方程已按行数归一）。
 
@@ -103,17 +113,17 @@ def collect_flight(fd, cfg, pool):
            & np.isfinite(fd.pos[ks]).all(-1))
 
     Gf = np.zeros((C_HIST, C_HIST), dtype=np.float64)
-    hf = np.zeros((C_HIST, 2), dtype=np.float64)
+    hf = np.zeros(C_HIST, dtype=np.float64)
     Gs = {(f, s): np.zeros((C_SIG, C_SIG), dtype=np.float64)
           for f in ("gauss", "exp", "cauchy") for s in SIGMA_GRID}
-    hs = {k: np.zeros((C_SIG, 2), dtype=np.float64) for k in Gs}
+    hs = {k: np.zeros(C_SIG, dtype=np.float64) for k in Gs}
     n_rows = 0
     sy = np.zeros(2, dtype=np.float64)
     y2 = 0.0
     bin_pairs = np.zeros(NB, dtype=np.int64)
 
-    for t in ks:
-        m = obs[t]
+    for pos, t in enumerate(ks):
+        m = obs[pos]
         idx = np.flatnonzero(m)
         nn = len(idx)
         if nn < 2:
@@ -153,19 +163,18 @@ def collect_flight(fd, cfg, pool):
         X_self = B[..., None] * v[:, None, :]        # (nn,8,2)
         one = np.ones((nn, 1, 2), dtype=np.float64)
 
-        X_int = A.reshape(nn, NB * 3, 2) * Ninv[:, None, None]
+        X_int = A.transpose(0, 1, 3, 2).reshape(nn, NB * 3, 2) \
+            * Ninv[:, None, None]
         X_hist = np.concatenate([X_int, X_self, one], axis=1)   # (nn,C_HIST,2)
-        Gf += np.einsum("icp,icq->pq", X_hist, X_hist)
-        hf += np.einsum("icp,ic->p", X_hist, Y)
+        _accum(X_hist, Y, Gf, hf)
 
         for f in ("gauss", "exp", "cauchy"):
             for sg in SIGMA_GRID:
                 wv = _w_form(f, D_MID, sg)           # (NB,)
                 X_int_s = (A * wv[None, :, None, None]).sum(1) \
-                    * Ninv[:, None, None]            # (nn,3,2)
+                    .transpose(0, 2, 1) * Ninv[:, None, None]   # (nn,3,2)
                 X_s = np.concatenate([X_int_s, X_self, one], axis=1)
-                Gs[(f, sg)] += np.einsum("icp,icq->pq", X_s, X_s)
-                hs[(f, sg)] += np.einsum("icp,ic->p", X_s, Y)
+                _accum(X_s, Y, Gs[(f, sg)], hs[(f, sg)])
         n_rows += nn
 
     if n_rows == 0:
@@ -212,8 +221,7 @@ def _r2(recs, coef, key=None, n_hist=True):
         else:
             G, h = r["G_sig"][key], r["h_sig"][key]
         nr = r["n_rows"]
-        sse += nr * (float(np.trace(coef.T @ G @ coef))
-                     - 2.0 * float(np.trace(coef.T @ h))) + r["y2"]
+        sse += nr * (float(coef @ G @ coef) - 2.0 * float(coef @ h)) + r["y2"]
         n += nr
     sy_tot = np.zeros(2)
     y2_tot = 0.0
@@ -230,7 +238,7 @@ def _mean_sys(recs, key=None, n_hist=True):
     """航班等权平均法方程（每航班已按行数归一）。"""
     C = C_HIST if n_hist else C_SIG
     Gt = np.zeros((C, C))
-    ht = np.zeros((C, 2))
+    ht = np.zeros(C)
     for r in recs.values():
         if n_hist:
             Gt += r["G_hist"]
@@ -305,7 +313,7 @@ def main():
                     if r2v > best_v:
                         best_v, rec = r2v, (p, lam, coef)
                 sigma_path[f].append((sg, best_v))
-                if f not in best or best_v > best[f][1]:
+                if f not in best or best_v > best[f][2]:
                     best[f] = (sg, rec, best_v)
             sgb, (p_b, lam_b, coef_b), r2b = best[f]
             r2t_b, _ = _r2(tr, coef_b, key=(f, sgb), n_hist=False)
@@ -320,12 +328,12 @@ def main():
         rng = np.random.default_rng(0)
         fids = sorted(tr.keys())
         L = len(fids)
-        coefs_hist = np.zeros((N_BOOT, C_HIST, 2))
+        coefs_hist = np.zeros((N_BOOT, C_HIST))
         sig_boot = {f: np.zeros(N_BOOT) for f in ("gauss", "exp", "cauchy")}
         for b in range(N_BOOT):
             pick = rng.integers(0, L, size=L)
             Gt = np.zeros((C_HIST, C_HIST))
-            ht = np.zeros((C_HIST, 2))
+            ht = np.zeros(C_HIST)
             for i in pick:
                 Gt += tr[fids[i]]["G_hist"]
                 ht += tr[fids[i]]["h_hist"]
@@ -335,12 +343,12 @@ def main():
                 best_v = -np.inf
                 for sg in SIGMA_GRID:
                     Gs = np.zeros((C_SIG, C_SIG))
-                    hs = np.zeros((C_SIG, 2))
+                    hs = np.zeros(C_SIG)
                     for i in pick:
                         Gs += tr[fids[i]]["G_sig"][(f, sg)]
                         hs += tr[fids[i]]["h_sig"][(f, sg)]
-                    r2v, _ = _r2(tr, _solve(Gs / L, hs / L, lam_f, I_SIG),
-                                 key=(f, sg), n_hist=False)
+                    coef_b = _solve(Gs / L, hs / L, lam_f, I_SIG)
+                    r2v, _ = _r2(va, coef_b, key=(f, sg), n_hist=False)
                     if r2v > best_v:
                         best_v, sgb = r2v, sg
                 sig_boot[f][b] = sgb
@@ -349,7 +357,7 @@ def main():
         coef_se = coefs_hist.std(0)
         wprof = []
         for b in range(NB):
-            c = coef_m[b * 3:(b + 1) * 3]            # (3,2)
+            c = coef_m[b * 3:(b + 1) * 3]            # (3,)
             se = coef_se[b * 3:(b + 1) * 3]
             norm = float(np.linalg.norm(c))
             norm_se = float(np.linalg.norm(se))
@@ -373,13 +381,10 @@ def main():
         with open(out / "w_profile.csv", "w", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(["d_lo", "d_hi", "d_mid", "n_pairs",
-                        "att_x", "att_y", "par_x", "par_y", "perp_x", "perp_y",
-                        "norm", "norm_se"])
+                        "att", "par", "perp", "norm", "norm_se"])
             for (lo, hi, mid, n, c, se, norm, norm_se) in wprof:
                 w.writerow([f"{lo:.1f}", f"{hi:.1f}", f"{mid:.2f}", n,
-                            f"{c[0, 0]:.4f}", f"{c[0, 1]:.4f}",
-                            f"{c[1, 0]:.4f}", f"{c[1, 1]:.4f}",
-                            f"{c[2, 0]:.4f}", f"{c[2, 1]:.4f}",
+                            f"{c[0]:.4f}", f"{c[1]:.4f}", f"{c[2]:.4f}",
                             f"{norm:.4f}", f"{norm_se:.4f}"])
 
         with open(out / "sigma_boot.csv", "w", newline="") as fh:
@@ -442,18 +447,14 @@ def main():
 
         fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
         for k, (ax, blk) in enumerate(zip(axes, BLOCKS)):
-            cx = np.array([w[4][k, 0] for w in wprof])
-            cy = np.array([w[4][k, 1] for w in wprof])
-            sx = np.array([w[5][k, 0] for w in wprof])
-            sy = np.array([w[5][k, 1] for w in wprof])
-            ax.errorbar(mids, cx, sx, fmt="o-", capsize=3, label="x")
-            ax.errorbar(mids, cy, sy, fmt="s-", capsize=3, label="y")
+            cv = np.array([w[4][k] for w in wprof])
+            sv = np.array([w[5][k] for w in wprof])
+            ax.errorbar(mids, cv, sv, fmt="o-", capsize=3)
             ax.axhline(0, color="k", lw=0.6)
             ax.set_xscale("log")
             ax.set_xlabel("d (m)")
             ax.set_ylabel("coef")
             ax.set_title(f"block {blk}")
-            ax.legend()
             ax.grid(alpha=0.3)
         fig.suptitle(f"per-block coefficient profile ({tag})")
         fig.tight_layout()
