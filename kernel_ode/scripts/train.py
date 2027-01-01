@@ -40,6 +40,10 @@ def main():
                     help="通道注意力 δ（零初始化 + 开门费 λ·mean(δ²)）")
     ap.add_argument("--attn-lambda", type=float, default=None)
     ap.add_argument("--attn-scale", type=float, default=None)
+    ap.add_argument("--kernel", choices=["gauss", "cauchy"], default=None,
+                    help="交互核形式（默认 gauss）")
+    ap.add_argument("--sigma0", type=float, default=None,
+                    help="同类核 σ softplus 初值 (m)")
     ap.add_argument("--window", type=int, default=None)
     ap.add_argument("--stage0a-steps", type=int, default=None)
     ap.add_argument("--stage0b-steps", type=int, default=None)
@@ -81,6 +85,10 @@ def main():
         cfg.model.attn_lambda = args.attn_lambda
     if args.attn_scale is not None:
         cfg.model.attn_scale = args.attn_scale
+    if args.kernel:
+        cfg.model.kernel = args.kernel
+    if args.sigma0 is not None:
+        cfg.model.sigma0 = args.sigma0
     if args.window:
         cfg.train.window = args.window
     if args.stage0a_steps is not None:

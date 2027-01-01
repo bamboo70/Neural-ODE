@@ -39,6 +39,7 @@ class ModelConfig:
     width: int = 64                     # 核/自项 MLP 隐层宽
     depth: int = 3                      # 核/自项 MLP 隐层数（每层 width）
     sigma0: float = SIGMA0              # 同类核 σ softplus 初值 (m)
+    kernel: str = "gauss"               # 交互核形式："gauss"=exp(−(d/σ)²)，"cauchy"=1/(1+(d/σ)²)
     zero_init_falcon: bool = True
     use_self_term: bool = True          # False = 结构上无自项：α 不建不训不计算
     attn: bool = False                  # 通道注意力 δ（零初始化、恒等锚）

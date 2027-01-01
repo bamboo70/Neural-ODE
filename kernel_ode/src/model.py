@@ -62,6 +62,12 @@ class FlockModel(nn.Module):
     def sigma(self):
         return F.softplus(self.log_sigma).clamp_min(1e-3)
 
+    def _kernel_w(self, d, sigma):
+        """交互核权重 w(d)：cauchy=1/(1+(d/σ)²) 有长程尾；默认 gauss=exp(−(d/σ)²)。"""
+        if self.cfg.model.kernel == "cauchy":
+            return 1.0 / (1.0 + (d / sigma) ** 2)
+        return torch.exp(-(d / sigma) ** 2)
+
     def start_attn_capture(self):
         if self.delta is not None:
             self._attn_buf.clear()
@@ -116,7 +122,7 @@ class FlockModel(nn.Module):
                             u_par, u_perp], dim=-1)                # (B,Ni,Nj,5)
         eye = torch.eye(N, dtype=torch.bool, device=pos_f.device)[None]
         pair = focal[:, :, None] & nbr[:, None, :] & ~eye
-        w = torch.exp(-(d / sigma) ** 2) * pair.float()
+        w = self._kernel_w(d, sigma) * pair.float()
         wsum = w.sum(-1)                                            # (B,Ni)
         out = self.f(feat)                                          # (B,Ni,Nj,2) 身体系
         acc_c = (out * w.unsqueeze(-1)).sum(-2) / wsum.clamp_min(EPS).unsqueeze(-1)
@@ -201,7 +207,7 @@ class FlockModel(nn.Module):
                             u_par, u_perp], dim=-1)
         eye = torch.eye(N, dtype=torch.bool, device=pos_f.device)[None]
         pair = focal[:, :, None] & nbr[:, None, :] & ~eye
-        w = torch.exp(-(d / sigma) ** 2) * pair.float()
+        w = self._kernel_w(d, sigma) * pair.float()
         wsum = w.sum(-1)
         out = self.f(feat)
         raw_c = (out * w.unsqueeze(-1)).sum(-2) / wsum.clamp_min(EPS).unsqueeze(-1)
@@ -235,7 +241,7 @@ class FlockModel(nn.Module):
         u_par = (u * e).sum(-1) / U
         eye = torch.eye(N, dtype=torch.bool, device=pos_f.device)[None]
         pair = focal[:, :, None] & nbr[:, None, :] & ~eye
-        w = torch.exp(-(d / sigma) ** 2) * pair.float()
+        w = self._kernel_w(d, sigma) * pair.float()
         um = w * u_par.abs()
         D = um.sum(-1)
         dsc = (d / sigma).unsqueeze(-1) \
