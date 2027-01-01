@@ -11,3 +11,5 @@ kernel_ode_old/results/*
 hetero_kernel/results/*
 !hetero_kernel/results/.gitkeep
 toy/
+kernel_ode_v2/results/*
+!kernel_ode_v2/results/.gitkeep

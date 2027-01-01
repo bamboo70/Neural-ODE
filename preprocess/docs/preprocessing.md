@@ -1,4 +1,4 @@
-# 数据预处理说明（schema v2）
+# 数据预处理说明（schema v3）
 
 本文档对应 `preprocess/src/preprocess.py` 与 `preprocess/scripts/build_dataset.py`，描述从 Dryad 原始
 CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
@@ -30,7 +30,8 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 - `dt`：采样间隔，0.2 s。
 - `times`：长度 T 的秒数（每帧一个值）。已裁掉起飞段，首值不一定为 0
   （如 flight 11 从 3.8 s 起），不同飞行的时间轴各从自身记录起算。
-- `schema_version`：字段约定的版本号，当前 2（见 §2.2；v2 起提供逐鸽与天敌的 3D 距离/速率）。
+- `schema_version`：字段约定的版本号，当前 3（见 §2.2；v2 起提供逐鸽与天敌的 3D 距离/速率，
+  v3 起另提供头朝向 `heading_enu` 与天敌重建质量列 `falcon_residual`/`falcon_h_clipped`）。
 - `trim_frame`、`origin_lon`、`origin_lat`：溯源信息——起飞裁剪落在原始第几帧、
   局部坐标原点对应的经纬度。
 
@@ -41,6 +42,9 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
   时刻的群体质心。
 - `VX`、`VY`：速度（m/s），由位置经 SG 平滑求导（见 §3.4）；缺测处为 NaN，
   段长不足 7 帧的孤立点也留 NaN。
+- `heading_enu`：头朝向（弧度，ENU 数学角：0 = 东、逆时针为正），由原始 `focal_head`
+  列按 GPS 航向约定（0 = 北、顺时针）转换而来（见 §3.8）；与位置同为 (T, N)，
+  缺测为 NaN。它是身体系极轴的更干净来源（不依赖 SG 导数），覆盖与精度见 §3.8。
 
 **掩码**（T×N 布尔表，与 `X` 逐单元对应）
 
@@ -58,8 +62,14 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 - `falcon_X`、`falcon_Y`：猎鹰平面位置（米），供可视化与 rollout 使用。
 - `falcon_VX`、`falcon_VY`：猎鹰平面速度（m/s）。
 - `falcon_h`：猎鹰相对鸽群的竖直距离（米，非负），由 §3.5 的拟合解校正得到；
-  拟合失败或解被截断处为 0/NaN，用时须配 `falcon_valid`。
+  拟合失败处为 NaN，解被截断处为 0（配 `falcon_h_clipped` 标记），用时须配 `falcon_valid`。
 - `falcon_Vh`：`falcon_h` 的变化率（m/s，SG 一阶导，§3.5）。
+- `falcon_residual`：该帧二维重建的最小二乘残差 rms（单位 **m²**，即距离平方的残差，
+  不可解帧为 NaN）。物理锚点：距离 d 处 `dist2pred` 舍入误差 δ 产生的 d² 误差约 2·d·δ。
+  用于下游"该帧天敌信息是否可信"的质量筛选（τ 阈值策略见 kernel_ode 设计文档），
+  预处理不删帧、不设阈值，只如实标注。
+- `falcon_h_clipped`：该帧解出的 h²<0 被截断为 0（bool，不可解帧为 False）。
+  截断帧的重建量是折中解，只宜作参考（见 §3.5、§5-4）。
 - `pred_dist`：逐鸽与猎鹰的**三维距离**（米），即原始 `dist2pred`；不做缺口填充，缺测为 NaN。
 - `pred_rate`：`pred_dist` 的变化率（m/s），正=远离、负=接近；SG 一阶导，只在连续有效段上给值（§3.5）。
 
@@ -67,7 +77,7 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 
 | 键 | 形状 | 类型 | 含义 |
 |---|---|---|---|
-| `schema_version` | () | int | 当前为 2 |
+| `schema_version` | () | int | 当前为 3 |
 | `flight` | () | int | `study.flight` |
 | `condition` | () | str | `p` / `c` |
 | `dt` | () | float | 0.2 s |
@@ -75,6 +85,7 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 | `pigeon_ids` | (N,) | int | 原始个体编号，保持飞行内原编号 |
 | `X`, `Y` | (T,N) | float | 局部 ENU，米；x 东、y 北；NaN = 缺失 |
 | `VX`, `VY` | (T,N) | float | m/s |
+| `heading_enu` | (T,N) | float | 头朝向，弧度，ENU 数学角（见 §3.8） |
 | `valid` | (T,N) | bool | 真实观测 |
 | `filled` | (T,N) | bool | PCHIP 插值（与 `valid` 互斥） |
 | `falcon_valid` | (T,) | bool | 该时刻二维重建成功 |
@@ -82,13 +93,16 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 | `falcon_VX`, `falcon_VY` | (T,) | float | 猎鹰平面速度（m/s） |
 | `falcon_h` | (T,) | float | 校正后的竖直距离（米，非负；见 §3.5） |
 | `falcon_Vh` | (T,) | float | 竖直距离变化率（m/s） |
+| `falcon_residual` | (T,) | float | 重建 LSQ 残差 rms（m²，见 §3.5） |
+| `falcon_h_clipped` | (T,) | bool | 该帧 h²<0 被截断为 0 |
 | `pred_dist` | (T,N) | float | 逐鸽与猎鹰的三维距离（米），不填充 |
 | `pred_rate` | (T,N) | float | 三维距离变化率（m/s），正=远离 |
 | `trim_frame` | () | int | 起飞裁剪在原始帧上的位置（溯源用） |
 | `origin_lon`, `origin_lat` | () | float | 局部原点（该飞行首个有定位时刻的群体质心） |
 
 不变式（`qc_report` 已强制检查）：`valid & filled` 为空；`isnan(X) == ~(valid|filled)`；
-`X` 与 `Y` 缺失模式一致；`pigeon_ids` 无重复；对照飞行的 `falcon_*`、`pred_*` 全为 NaN/False。
+`X` 与 `Y` 缺失模式一致；`pigeon_ids` 无重复；对照飞行的 `falcon_*`（含 `falcon_residual`）、
+`pred_*` 全为 NaN、`falcon_h_clipped` 全为 False。
 
 ### 2.3 读取示例
 
@@ -98,9 +112,11 @@ CSV 到 `data/processed/*.npz` 的全部处理、参数与质检结果。
 import numpy as np
 d = np.load("data/processed/flight_011_predator.npz")
 X, VX         = d["X"], d["VX"]           # (T, N) 米 / m/s
+hdg           = d["heading_enu"]          # (T, N) 弧度，ENU 数学角
 valid, filled = d["valid"], d["filled"]   # (T, N) bool
 t, ids        = d["times"], d["pigeon_ids"]
 d3, rate      = d["pred_dist"], d["pred_rate"]   # (T, N) 三维距离 / 距离变化率
+fres, fclip   = d["falcon_residual"], d["falcon_h_clipped"]  # (T,) m² / bool
 ```
 
 典型取值（前 3 帧、前 4 只）：
@@ -203,6 +219,15 @@ h = sqrt(max(c - X_f² - Y_f², 0))
 - 覆盖：捕食飞行 `pred_dist` 的非 NaN 单元约占 98%–100%（与二维重建覆盖一致），
   `pred_rate` 因 SG 段长要求略低；对照飞行两者全 NaN。
 
+**v3 新增：重建质量列**
+
+- `falcon_residual`：逐帧 LSQ 残差 rms（m²），即上一步 `b − A·sol` 的 rms。
+  `dist2pred` 只保留 2 位小数，故完好帧的残差也应落在舍入量级（约 2·d·δ，δ≈0.005 m）。
+  残差显著偏大的帧说明"公共竖直偏移"假设被个别鸟破坏，天敌量不可信。
+- `falcon_h_clipped`：h²<0 截断标记。截断帧的重建量是折中解（见上文 713/4,852 帧统计）。
+- 预处理**不删帧、不设阈值**：是否采纳该帧的天敌信息由下游按 τ 阈值决定
+  （τ 策略见 kernel_ode 设计文档 §6），阈值改动能立即生效、无需重跑预处理。
+
 ### 3.6 起飞裁剪
 
 用原始 `speed` 列，按帧取有效鸟的中位速度；首个“>10 m/s 且连续 5 帧（1 s）保持”的时刻之前全部裁掉；
@@ -236,8 +261,25 @@ rollout 使用，**不改主 npz**。规则与个体轨迹保持一致：
 
 覆盖情况：4 个 test flight 中 11/43/46 质心有效帧 100%，21 为 98.1%（补缺后速度覆盖 100%）。
 低覆盖飞行按阈值大量置 NaN：33 号 0%（本就被排除）、34 号 6.8%、40 号 14.5%、13 号 32.0%、
-27 号 38.7%、17 号 46.3%。质心速度与“逐鸽 SG 速度再平均”的差异：无缺口时完全一致，
+27 号 38.7%、17 号 46.3%。质心速度与”逐鸽 SG 速度再平均”的差异：无缺口时完全一致，
 有补缺的 21/46 号速度差中位约 0.15 m/s（约 1%），量级与个体速度中位 16–26 m/s 相符。
+
+### 3.8 头朝向（focal_head → ENU，v3 新增）
+
+原始 `focal_head` 是 GPS 航向约定：**弧度，0 = 北，顺时针增加**（值域 [−π, π]，
+实测全量范围正是 [−3.09, +3.14]）。与 ENU 数学角（弧度，0 = 东，逆时针增加）的关系为
+`h_enu = π/2 − h`，结果再折回 (−π, π]。
+
+依据（`kernel_ode/analysis/heading_qc.py` 对 7 种约定做全量比对，见
+`kernel_ode/results/heading_qc/` 与 `docs/heading_qc_results.md`）：
+
+- 该约定下 `heading_enu` 与 SG 速度方向 `atan2(VY, VX)` 的中位差仅 **6.08°**
+  （p90 10.8°；85.4% ≤10°；有符号中位 2.08°）→ 身体系≈速度系，heading 是身体系极轴的
+  干净来源（不依赖 SG 导数，低速无奇点）。
+- 逐飞行（43 个）中位差 1.2–8.3°，p90 ≤ 12.2°；heading 覆盖率 94.7–99.5%（按 valid 帧计）。
+- heading 帧间跳变与速度方向跳变几乎一致（中位 10.6 vs 9.9 deg/s），数据本身干净。
+
+存储上 `heading_enu` 与位置同为 (T, N)，缺测为 NaN、不插值（头朝向是观测，不做 PCHIP）。
 
 ## 4. 质检汇总（全量 43 次飞行）
 
@@ -245,7 +287,14 @@ rollout 使用，**不改主 npz**。规则与个体轨迹保持一致：
 - 缺失 16.4%（按单元汇总；逐飞行平均为 13.1%），`filled` 0.67%（逐飞行平均 0.4%）；
   缺失集中在少数飞行（最差 33 号约 54%）。
 - 掩码、缺失一致性、时间单调等不变式全部通过。
-- 逐飞行明细由 `preprocess/scripts/build_dataset.py` 运行时打印（列：N、T、时长、缺失率、填充率、裁剪、速度分位、猎鹰帧数、`pred_dist`/`pred_rate` 覆盖率、`falcon_h` 中位/最大值）。
+- 逐飞行明细由 `preprocess/scripts/build_dataset.py` 运行时打印并落盘为
+  `data/processed/qc_report.csv`（列：N、T、时长、缺失率、填充率、裁剪、速度分位、
+  heading 覆盖率、猎鹰帧数、h 截断帧数、重建残差 med/p90、`pred_dist`/`pred_rate` 覆盖率、
+  `falcon_h` 中位/最大值）。
+- v3 新增质检项实测（43 飞行，2026-12-26 集群重跑）：heading 覆盖率平均 98.8%（最低 94.7%）；
+  转换后 heading 与 SG 速度方向中位差 6.08°（p90 10.78°、85.4% ≤10°），与 heading_qc 独立统计一致；
+  天敌重建 4,852 帧有效、其中 713 帧（14.7%）h<0 截断；逐帧残差（m²）p50/p75/p90/p95 =
+  1.77/3.77/7.19/10.13（sqrt 后 1.33/1.94/2.68/3.18 m），与 `dist2pred` 舍入量级一致，供下游 τ 定阈值。
 
 ## 5. 已知局限
 
@@ -255,15 +304,21 @@ rollout 使用，**不改主 npz**。规则与个体轨迹保持一致：
 4. `pred_dist` 是原始 3D 斜距，精度受其 2 位小数舍入限制；`falcon_h`、`falcon_X/Y` 是从斜距反解的
    拟合量而非实测坐标。约 15% 的帧 `h` 被截断为 0（高度差偏保守）；个别帧的鸟距离与公共高度
    假设不自洽，此时 `falcon_X/Y` 最多可偏出数十米，只宜作可视化参考，不宜逐帧精读。
+   v3 起这些帧可由 `falcon_h_clipped` / `falcon_residual` 识别并按下游阈值排除。
    观测只有平面位置，模型本身仍无 z 状态。
 5. 时间轴按各飞行自身记录，起点不必对齐（不同飞行释放时刻不同）。
+6. `heading_enu` 覆盖率约 95%–99.5%（不是 100%），且与速度方向存在约 6° 中位差——
+   缺 heading 的帧不进以身体系为极轴的训练样本（下游掩码处理），
+   差距本身是数据特性，不是预处理缺陷。
 
 ## 6. 复现
 
 ```bash
-# WSL, conda env testode，在项目根目录下执行
+# 本地（WSL, conda env testode）或集群（neuralode），项目根目录下执行
 python preprocess/scripts/build_dataset.py
 python preprocess/scripts/build_centroid.py   # 附加：群体质心轨迹
 ```
 
-依赖：numpy、pandas、scipy（见 `requirements.txt`）。原始 CSV 路径与输出路径写在脚本顶部。
+集群（博雅一号）提交：`sbatch preprocess/sbatch/build_dataset.sbatch`
+（输出日志在 `preprocess/results/`）。依赖：numpy、pandas、scipy（见 `requirements.txt`）。
+原始 CSV 路径与输出路径写在脚本顶部。

@@ -22,7 +22,7 @@ MAXFILL = 5                 # 允许插值的内部缺口上限 (帧)，即 1 s
 TAKEOFF_SPEED = 10.0        # 起飞判定阈值 (m/s)
 TAKEOFF_HOLD = 5            # 阈值需保持的帧数，即 1 s
 FALCON_MIN_BIRDS = 3        # 二维重建至少需要的个体数
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 M_PER_DEG_LAT = 110540.0
 M_PER_DEG_LON = 111320.0
 
@@ -85,10 +85,14 @@ def falcon_2d(X, Y, dist2pred):
     """逐时刻解 d² = (Xf-x)² + (Yf-y)² + h²，重建猎鹰平面位置与竖直距离。
 
     最小二乘的常数项为 Xf² + Yf² + h²，故 h = sqrt(c - Xf² - Yf²)（截断到 0）。
-    返回 (FX, FY, h)，不可解的时刻为 NaN。
+    返回 (FX, FY, H, RESID, HCLIP)，不可解时刻前四个为 NaN、HCLIP 为 False：
+      RESID = 逐帧最小二乘残差 rms（单位 m²，即距离平方的残差；物理锚点：
+              距离 d 处 dist2pred 舍入误差 δ 产生的 d² 误差约 2·d·δ）
+      HCLIP = 该帧 h²<0 被截断为 0
     """
     T = X.shape[0]
-    FX, FY, H = (np.full(T, np.nan) for _ in range(3))
+    FX, FY, H, RESID = (np.full(T, np.nan) for _ in range(4))
+    HCLIP = np.zeros(T, dtype=bool)
     for i in range(T):
         ok = ~np.isnan(dist2pred[i]) & ~np.isnan(X[i]) & ~np.isnan(Y[i])
         if ok.sum() < FALCON_MIN_BIRDS:
@@ -97,8 +101,11 @@ def falcon_2d(X, Y, dist2pred):
         b = dist2pred[i, ok] ** 2 - X[i, ok] ** 2 - Y[i, ok] ** 2
         sol, *_ = np.linalg.lstsq(A, b, rcond=None)
         FX[i], FY[i] = sol[0], sol[1]
-        H[i] = np.sqrt(max(sol[2] - sol[0] ** 2 - sol[1] ** 2, 0.0))
-    return FX, FY, H
+        h2 = sol[2] - sol[0] ** 2 - sol[1] ** 2
+        HCLIP[i] = h2 < 0.0
+        H[i] = np.sqrt(max(h2, 0.0))
+        RESID[i] = np.sqrt(np.mean((b - A @ sol) ** 2))
+    return FX, FY, H, RESID, HCLIP
 
 
 def takeoff_index(speed):
@@ -129,6 +136,7 @@ def build_flight(x: pd.DataFrame) -> dict:
     lat = np.full((T, N), np.nan)
     spd = np.full((T, N), np.nan)
     d2p = np.full((T, N), np.nan)
+    hdg = np.full((T, N), np.nan)
     for j, b in enumerate(birds):
         xb = x[x["pigeon"] == b]
         ii = [ti[t] for t in xb["time"]]
@@ -136,16 +144,25 @@ def build_flight(x: pd.DataFrame) -> dict:
         lat[ii, j] = xb["lat"].to_numpy()
         spd[ii, j] = xb["speed"].to_numpy()
         d2p[ii, j] = xb["dist2pred"].to_numpy()
+        hdg[ii, j] = xb["focal_head"].to_numpy()
 
     # 原点取首个有有效定位时刻的群体质心
     i0 = np.flatnonzero(~np.isnan(lon).all(axis=1))[0]
     lon0, lat0 = np.nanmean(lon[i0]), np.nanmean(lat[i0])
     X, Y = enu_xy(lon, lat, lon0, lat0)
 
+    # focal_head 是 GPS 航向约定（弧度，0=北、顺时针，值域 [-π, π]），
+    # 转 ENU 数学角（弧度，0=东、逆时针）：h_enu = π/2 - h
+    HENU = np.where(
+        np.isfinite(hdg),
+        np.remainder(np.pi / 2.0 - hdg + np.pi, 2.0 * np.pi) - np.pi,
+        np.nan,
+    )
+
     Xf, Yf, filled = fill_short_gaps(X, Y)
     VX, VY = sg_velocity(Xf), sg_velocity(Yf)
 
-    FX, FY, FH = falcon_2d(X, Y, d2p)
+    FX, FY, FH, FRES, FHCLIP = falcon_2d(X, Y, d2p)
     falcon_valid = np.isfinite(FX)
     FVX = sg_velocity(FX[:, None])[:, 0]
     FVY = sg_velocity(FY[:, None])[:, 0]
@@ -164,12 +181,15 @@ def build_flight(x: pd.DataFrame) -> dict:
         pigeon_ids=birds,
         X=Xf[sl], Y=Yf[sl],
         VX=VX[sl], VY=VY[sl],
+        heading_enu=HENU[sl],
         valid=(~np.isnan(X))[sl],
         filled=filled[sl],
         falcon_valid=falcon_valid[sl],
         falcon_X=FX[sl], falcon_Y=FY[sl],
         falcon_VX=FVX[sl], falcon_VY=FVY[sl],
         falcon_h=FH[sl], falcon_Vh=FVH[sl],
+        falcon_residual=FRES[sl],
+        falcon_h_clipped=FHCLIP[sl],
         pred_dist=d2p[sl], pred_rate=PR[sl],
         trim_frame=int(trim),
         origin_lon=float(lon0),
@@ -195,6 +215,17 @@ def qc_report(out: dict) -> dict:
     fh = out["falcon_h"]
     if out["condition"] == "c" and (np.isfinite(pd_).any() or np.isfinite(fh).any()):
         raise AssertionError("对照飞行不应含天敌距离")
+
+    hen = out["heading_enu"]
+    n_valid = int(valid.sum())
+    heading_cov = 100.0 * float(np.isfinite(hen).sum()) / max(n_valid, 1)
+
+    fres = out["falcon_residual"]
+    fres_ok = fres[np.isfinite(fres)]
+    fres_med = float(np.sqrt(np.median(fres_ok))) if fres_ok.size else np.nan
+    fres_p90 = float(np.sqrt(np.percentile(fres_ok, 90))) if fres_ok.size else np.nan
+    n_clip = int(np.sum(out["falcon_valid"] & out["falcon_h_clipped"]))
+
     return dict(
         flight=out["flight"],
         condition=out["condition"],
@@ -206,7 +237,11 @@ def qc_report(out: dict) -> dict:
         trim_s=round(float(out["times"][0]), 1),
         speed_p01=round(float(np.percentile(spd, 1)), 1) if spd.size else np.nan,
         speed_p99=round(float(np.percentile(spd, 99)), 1) if spd.size else np.nan,
+        heading_cov_pct=round(heading_cov, 1),
         falcon_frames=int(out["falcon_valid"].sum()),
+        falcon_h_clipped_frames=n_clip,
+        falcon_resid_med_m=round(fres_med, 2) if np.isfinite(fres_med) else np.nan,
+        falcon_resid_p90_m=round(fres_p90, 2) if np.isfinite(fres_p90) else np.nan,
         pred_cov_pct=round(100.0 * np.isfinite(pd_).mean(), 1),
         pred_rate_cov_pct=round(100.0 * np.isfinite(pr_).mean(), 1),
         falcon_h_med=round(float(np.nanmedian(fh)), 1) if np.isfinite(fh).any() else np.nan,
