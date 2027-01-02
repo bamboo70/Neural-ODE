@@ -49,7 +49,15 @@ def _save_ckpt(path, model, cfg, split, stage, steps, best_val, done):
 def _load_ckpt(path, cfg, device):
     ck = torch.load(path, map_location=device, weights_only=False)
     model = FlockModel(cfg).to(device)
-    model.load_state_dict(ck["state_dict"])
+    sd = ck["state_dict"]
+    missing = [k for k in model.state_dict() if k not in sd]
+    unexpected = [k for k in sd if k not in model.state_dict()]
+    model.load_state_dict(sd, strict=False)
+    if missing or unexpected:
+        print(f"load_ckpt {path}: strict=False "
+              f"missing={missing[:8]}{'...' if len(missing) > 8 else ''} "
+              f"unexpected={unexpected[:8]}{'...' if len(unexpected) > 8 else ''}",
+              flush=True)
     return model, ck
 
 
