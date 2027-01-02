@@ -444,8 +444,8 @@ def main():
                     choices=sorted(STAGE_CKPTS))
     ap.add_argument("--flights", nargs="+", type=int, default=[11, 21, 43, 46])
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument("--device",
-                    default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--device", default="auto",
+                    help="auto=cuda if available else cpu；坏卡时先 print 再求值，可显式 cpu 兜底")
     ap.add_argument("--tail", type=int, default=5, help="动图尾迹帧数")
     ap.add_argument("--frame-step", type=int, default=2)
     ap.add_argument("--fps", type=int, default=8)
@@ -456,10 +456,13 @@ def main():
     run = args.run.resolve()
     out = (args.out or (run / "rollout_centroid")).resolve()
     cfg = load_config(run / "config.json")
-    device = torch.device(args.device)
     use_falcon = not args.no_falcon
-    print(f"run={run}\nout={out}\ndevice={device}\ncentroid virtual pigeon\n"
+    print(f"run={run}\nout={out}\ncentroid virtual pigeon\n"
           f"use_falcon={use_falcon}", flush=True)
+    device = (torch.device("cuda") if torch.cuda.is_available()
+              else torch.device("cpu")) \
+        if args.device == "auto" else torch.device(args.device)
+    print(f"device={device}", flush=True)
 
     cache = {f: load_flight(f, cfg) for f in args.flights}
     cent_cache = {f: _load_centroid(f) for f in args.flights}

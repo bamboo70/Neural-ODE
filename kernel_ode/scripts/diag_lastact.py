@@ -25,11 +25,6 @@ from data import load_flight  # noqa: E402
 from train import _load_ckpt  # noqa: E402
 
 
-def _q(x, qs=(50, 90, 99)):
-    return "  ".join(f"p{q}={float(np.percentile(x, q)):8.3f}"
-                     for q in qs)
-
-
 def collect_pair(fd, sigma, model, step):
     """真值 pair feat 喂 model.f，hook 拿 tanh 输入 h3（f[4] = 第 3 个 Linear）。"""
     buf_h3, buf_f = [], []
