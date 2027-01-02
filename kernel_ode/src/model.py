@@ -23,8 +23,12 @@ EPS_HORIZ = 0.5
 
 def _mlp(in_dim, out_dim, width, depth, zero_out=False):
     layers, d = [], in_dim
-    for _ in range(depth):
-        layers += [nn.Linear(d, width), nn.SiLU()]
+    for i in range(depth):
+        layers.append(nn.Linear(d, width))
+        # 最后一层隐层用 tanh 收口：SiLU 正侧 ≈ 线性且输出层无激活，
+        # 对 OOD 输入整网近似线性外推、f 无上界（21/38 爆炸根因）；
+        # tanh 饱和把特征压进 (−1,1)，f = W·tanh(h) + b 的上界由训练出的 W 决定。
+        layers.append(nn.Tanh() if i == depth - 1 else nn.SiLU())
         d = width
     out = nn.Linear(d, out_dim)
     layers.append(out)
