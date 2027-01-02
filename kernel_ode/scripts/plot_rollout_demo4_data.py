@@ -7,6 +7,7 @@
 图例：灰线=全群真值（缺测断线）、steelblue=焦点鸽真值、绿线=各锚点 rollout、
 crimson 虚线=天敌。每 (stage, flight, 6 只焦点鸽) 一张末帧静图 + 一个 GIF。
 标题 RMSE 与 CSV 指标口径 = 观测帧（整段 rollout，无 holdout）。
+画框 limits = 真值 2/98 百分位 ∪ 各锚点 rollout 坐标（MAD 剔除爆炸轨迹点）。
 """
 import argparse
 import csv
@@ -201,11 +202,34 @@ def _strict_metrics(fd, res):
     return out
 
 
-def _limits(fd):
+def _robust_1d(v):
+    """MAD 稳健剔除：爆炸轨迹（|x|~1e10）落在 50×MAD 之外被剔除，
+    正常 rollout 漂移点全部保留，避免爆炸鸟把画框撑爆、压扁正常群。"""
+    v = np.asarray(v, dtype=np.float64)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return v
+    med = np.median(v)
+    mad = np.median(np.abs(v - med))
+    thr = 50.0 * max(float(mad), 1e-6)
+    return v[np.abs(v - med) <= thr]
+
+
+def _limits(fd, extra=None):
+    """画框 = 真值 2/98 百分位 ∪ extra（锚点 rollout 坐标，MAD 剔除爆炸点）。"""
     x = fd.pos[:, :, 0][fd.observed]
     y = fd.pos[:, :, 1][fd.observed]
     x0, x1 = np.percentile(x, [2, 98])
     y0, y1 = np.percentile(y, [2, 98])
+    if extra is not None and extra.size:
+        ex = _robust_1d(extra[:, 0])
+        ey = _robust_1d(extra[:, 1])
+        if ex.size:
+            x0 = min(x0, float(ex.min()))
+            x1 = max(x1, float(ex.max()))
+        if ey.size:
+            y0 = min(y0, float(ey.min()))
+            y1 = max(y1, float(ey.max()))
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     half = max(x1 - x0, y1 - y0) / 2 * 1.08 + 10
     return (cx - half, cx + half), (cy - half, cy + half)
@@ -370,13 +394,14 @@ def main():
             t0 = time.time()
             strict = _strict_metrics(
                 fd, rollout_full_tf(model, fd, device, use_falcon=use_falcon))
-            lims = _limits(fd)
             for pid in picks[fid]:
                 j = _bird_slice(fd, pid)
                 starts = _obs_starts(fd, j, args.anchor_stride)
                 pred, st, min_start = anchor_rollout_data(
                     model, fd, starts, j, device, use_falcon)
                 paths = collect_paths(fd, j, pred, st, min_start)
+                lims = _limits(fd, np.concatenate([xy for _, xy in paths],
+                                                  axis=0))
                 rec = strict.get(pid, {})
                 rows.append({
                     "stage": stage, "flight": fid, "pigeon": pid,

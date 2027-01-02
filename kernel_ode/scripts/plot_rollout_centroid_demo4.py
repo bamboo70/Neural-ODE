@@ -1,8 +1,11 @@
 """R 型 rollout 图（新 kernel_ode demo4）：真实群体质心作为额外虚拟鸽。
 
 虚拟鸽状态 = 预处理质心轨迹（观测占比 >=2/3 的帧、PCHIP<=5 帧、SG 速度），
-它在 RK4 各子步被钳制，不反过来被真鸽推动；真鸽全部闭环积分（各自首个
-观测帧注入一次，邻居取积分状态）。橙色线为预测鸽群的逐帧质心（活跃真鸽均值）。
+它在 RK4 各子步被钳制，不反过来被真鸽推动；作为第 N+1 个 active 邻居参与
+其他鸽的同类核加权平均——与真鸽邻居同口径，cauchy 软核无硬截断，远处权重
+自然衰减。
+真鸽全部闭环积分（各自首个观测帧注入一次，邻居取积分状态）。
+橙色线为预测鸽群的逐帧质心（活跃真鸽均值）。
 指标口径：观测帧（新流水线无 holdout）。
 每个 stage/flight 输出一张末帧静态图 + 一个 GIF + metrics_centroid.csv。
 """
@@ -262,18 +265,39 @@ def _obs_xy(fd, j, T):
     return fd.observed[:T, j] & np.isfinite(fd.pos[:T, j]).all(-1)
 
 
+def _robust_1d(v):
+    """MAD 稳健剔除：爆炸轨迹（|x|~1e10）落在 50×MAD 之外被剔除，
+    正常 rollout 漂移点全部保留，避免爆炸鸟把画框撑爆、压扁正常群。"""
+    v = np.asarray(v, dtype=np.float64)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return v
+    med = np.median(v)
+    mad = np.median(np.abs(v - med))
+    thr = 50.0 * max(float(mad), 1e-6)
+    return v[np.abs(v - med) <= thr]
+
+
 def _limits(fd, T, extra=None):
+    """画框 = 真值 2/98 百分位 ∪ extra 数组们（预测质心/rollout，MAD 剔除爆炸点）。"""
     x = fd.pos[:T, :, 0][fd.observed[:T]]
     y = fd.pos[:T, :, 1][fd.observed[:T]]
     x0, x1 = np.percentile(x, [2, 98])
     y0, y1 = np.percentile(y, [2, 98])
     if extra is not None:
-        m = np.isfinite(extra).all(-1)
-        if m.any():
-            x0 = min(x0, float(np.percentile(extra[m, 0], 2)))
-            x1 = max(x1, float(np.percentile(extra[m, 0], 98)))
-            y0 = min(y0, float(np.percentile(extra[m, 1], 2)))
-            y1 = max(y1, float(np.percentile(extra[m, 1], 98)))
+        if not isinstance(extra, (list, tuple)):
+            extra = [extra]
+        for arr in extra:
+            if arr is None or not arr.size:
+                continue
+            ex = _robust_1d(arr[:, 0])
+            ey = _robust_1d(arr[:, 1])
+            if ex.size:
+                x0 = min(x0, float(ex.min()))
+                x1 = max(x1, float(ex.max()))
+            if ey.size:
+                y0 = min(y0, float(ey.min()))
+                y1 = max(y1, float(ey.max()))
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     half = max(x1 - x0, y1 - y0) / 2 * 1.08 + 10
     return (cx - half, cx + half), (cy - half, cy + half)
@@ -463,7 +487,7 @@ def main():
                          "condition": fd.condition, "mode": "closed", **sb})
             line += f" | closed: rmse_med={sb['rmse_med']:.2f}"
             print(line + f" ({time.time() - t0:.1f}s)", flush=True)
-            lims = _limits(fd, T, cpred)
+            lims = _limits(fd, T, [cpred, res["pred"].reshape(-1, 2)])
             make_gif(fd, stage, res["pred"], res["centroid"], cpred,
                      lims, out, T, args.tail, args.frame_step, args.fps)
             plot_last(fd, stage, res["pred"], res["centroid"], cpred,
