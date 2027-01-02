@@ -79,14 +79,15 @@ def attn_penalty(model, clear=True):
     return model.cfg.model.attn_lambda * mean2, mean2
 
 
-def window_loss(model, win, lam, use_falcon=True, mode="tf"):
+def window_loss(model, win, lam, use_falcon=True, mode="tf", with_pen=True):
+    """with_pen=False：评估口径裸损失——开门费是正则项，不进 val/早停判据。"""
     if model.delta is not None:
         model.start_attn_capture()
     pos, vel = window_terms(model, win, use_falcon=use_falcon, mode=mode)
     pen, _ = attn_penalty(model)
     model.end_attn_capture()
     attn = float(pen.detach()) if pen is not None else 0.0
-    loss = pos + lam * vel + (pen if pen is not None else 0.0)
+    loss = pos + lam * vel + (pen if (pen is not None and with_pen) else 0.0)
     return loss, pos, vel, attn
 
 

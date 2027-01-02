@@ -264,7 +264,7 @@ def fit_stage1(cfg, split, out, device, cache=None, init_ckpt=None):
         if cfg.train.early_stop == "val" and step % cfg.train.eval_every == 0:
             model.eval()
             with torch.no_grad():
-                vals = [float(window_loss(model, w, lam)[0].detach())
+                vals = [float(window_loss(model, w, lam, with_pen=False)[0].detach())
                         for w in val_batch]
             model.train()
             val = float(np.mean(vals)) if vals else None
